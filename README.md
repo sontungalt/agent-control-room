@@ -136,6 +136,37 @@ If `PreToolUse` already has entries (rtk, notchi, ...), append the new entry to 
 
 Note: in normal (non-bypass) mode, a call that also asks for permission shows twice: once as "bypassed" in the history and once as the approval card.
 
+## phone alerts (web push)
+
+Get a push notification on your phone when an agent is waiting for you. It uses the browser's built-in Web Push, so there's no third-party app.
+
+**How it works:** you tap **enable phone alerts** on the page, and your phone's push subscription is saved in the `push_subscriptions` table. A Database Webhook on `approvals` INSERT calls the Edge Function [`supabase/functions/notify`](supabase/functions/notify/index.ts). If the new row is `pending` (and not a logged-only bypass row), the function sends a push to every subscription. The service worker [`sw.js`](sw.js) shows "<agent> wants <action>" with the detail as the body. Tapping it opens the page. On Android and desktop the notification also has **Allow once** and **Deny** buttons; iOS ignores those buttons, so tap the notification to open the page and decide there.
+
+**On iPhone:** Web Push only works from the Home Screen app. In Safari, tap Share → Add to Home Screen, then open agent control room from its icon and tap **enable phone alerts**. Needs iOS 16.4 or newer.
+
+**One-time setup:**
+
+1. Run [`migrations/004_web_push.sql`](migrations/004_web_push.sql) in the Supabase SQL editor.
+2. The VAPID public key is already in `config.js`. The private key is kept out of the repo, in `~/.config/agent-control-room/vapid_private` on the Mac that generated it.
+3. Deploy the function and set its secrets (see below), then create the Database Webhook.
+
+Deploy with the Supabase CLI:
+
+```bash
+supabase login
+supabase functions deploy notify --project-ref bonnjbosceneqvrhbrut --no-verify-jwt
+supabase secrets set --project-ref bonnjbosceneqvrhbrut \
+  VAPID_PUBLIC_KEY="$(grep VAPID_PUBLIC_KEY config.js | sed -E 's/.*: "([^"]+)".*/\1/')" \
+  VAPID_PRIVATE_KEY="$(cat ~/.config/agent-control-room/vapid_private)" \
+  VAPID_SUBJECT="https://sontungalt.github.io/agent-control-room/"
+```
+
+Or in the dashboard: Edge Functions → Deploy a new function → name it `notify`, paste `supabase/functions/notify/index.ts`, and turn off "Verify JWT". Then Edge Functions → Secrets → add the three `VAPID_*` secrets.
+
+Webhook: dashboard → Database → Webhooks → Create a new hook. Table `approvals`, event **Insert**, type **Supabase Edge Functions**, function `notify`, method POST, timeout 5000 ms.
+
+Test the function's logic offline: `deno test --allow-env tests/test_notify_function.ts`.
+
 ## use from any script: agent.py
 
 Python 3, standard library only. It reads the keys from `SUPABASE_URL` / `SUPABASE_ANON_KEY` env vars, or from `config.js`.

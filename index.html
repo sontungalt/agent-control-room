@@ -4,6 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>agent control room</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0b0c0e">
 <script src="config.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
@@ -110,6 +115,10 @@
   .setup pre { margin: 0; padding: 10px; background: var(--bg); border-radius: 6px; font: 12px/1.5 var(--mono); overflow-x: auto; color: var(--text); }
   .error { margin-top: 14px; color: #e0a106; font: 13px var(--mono); }
   [hidden] { display: none !important; }
+  .alerts { margin-top: 18px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .alerts button { font: 12px var(--mono); color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 11px; cursor: pointer; }
+  .alerts button:disabled { color: var(--muted); cursor: default; }
+  .alerts .hint { font-size: 13px; color: var(--muted); }
 </style>
 </head>
 <body>
@@ -122,7 +131,7 @@
   <section class="setup" id="setup" hidden>
     <h3>add your supabase keys to config.js</h3>
     <p>Open <code>config.js</code> next to this page and paste your project URL and anon (publishable) key, then reload.</p>
-    <pre>window.ACR_CONFIG = {
+    <pre>self.ACR_CONFIG = {
   SUPABASE_URL: "https://xxxx.supabase.co",
   SUPABASE_ANON_KEY: "eyJ..."
 };</pre>
@@ -136,12 +145,17 @@
     <div id="history"></div>
   </div>
 
+  <div class="alerts" id="alerts" hidden>
+    <button id="enable-alerts" type="button">enable phone alerts</button>
+    <span class="hint" id="alerts-hint"></span>
+  </div>
+
   <p class="error" id="error" hidden></p>
 </main>
 
 <script>
 (function () {
-  var cfg = window.ACR_CONFIG || {};
+  var cfg = self.ACR_CONFIG || {};
   var url = (cfg.SUPABASE_URL || "").trim();
   var key = (cfg.SUPABASE_ANON_KEY || "").trim();
   var missing = !url || !key || url === "REPLACE_ME" || key === "REPLACE_ME";
@@ -312,6 +326,79 @@
       });
   }
 
+  // --- phone alerts (Web Push) ---
+  function urlBase64ToUint8Array(b64) {
+    var pad = "=".repeat((4 - (b64.length % 4)) % 4);
+    var raw = atob((b64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
+    var out = new Uint8Array(raw.length);
+    for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+
+  function setupAlerts() {
+    var box = document.getElementById("alerts");
+    var btn = document.getElementById("enable-alerts");
+    var hint = document.getElementById("alerts-hint");
+    var vapid = (cfg.VAPID_PUBLIC_KEY || "").trim();
+    if (!vapid) return;
+    box.hidden = false;
+
+    if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+      var ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
+      var standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+      btn.disabled = true;
+      hint.textContent = ios && !standalone
+        ? "on iPhone: Share → Add to Home Screen first, then open it from there"
+        : "this browser does not support web push";
+      return;
+    }
+
+    function setState(label, text, disabled) {
+      btn.textContent = label;
+      btn.disabled = !!disabled;
+      hint.textContent = text || "";
+    }
+
+    navigator.serviceWorker.register("sw.js").then(function (reg) {
+      return reg.pushManager.getSubscription();
+    }).then(function (sub) {
+      if (sub) setState("phone alerts on", "", true);
+    }).catch(function () {});
+
+    btn.addEventListener("click", function () {
+      btn.disabled = true;
+      // permission must be requested from a user tap (required on iOS)
+      Notification.requestPermission().then(function (perm) {
+        if (perm !== "granted") {
+          setState("enable phone alerts", "notifications are blocked for this site", false);
+          return;
+        }
+        return navigator.serviceWorker.ready.then(function (reg) {
+          return reg.pushManager.getSubscription().then(function (sub) {
+            return sub || reg.pushManager.subscribe({
+              userVisibleOnly: true,
+              applicationServerKey: urlBase64ToUint8Array(vapid),
+            });
+          });
+        }).then(function (sub) {
+          var j = sub.toJSON();
+          return db.from("push_subscriptions").upsert(
+            { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth },
+            { onConflict: "endpoint" }
+          );
+        }).then(function (res) {
+          if (res.error) {
+            setState("enable phone alerts", "could not save subscription: " + res.error.message + " (migration 004 run?)", false);
+            return;
+          }
+          setState("phone alerts on", "", true);
+        });
+      }).catch(function (err) {
+        setState("enable phone alerts", "could not enable alerts: " + (err && err.message || err), false);
+      });
+    });
+  }
+
   function setLive(on, text) {
     document.getElementById("live").classList.toggle("on", on);
     document.getElementById("live-text").textContent = text;
@@ -325,6 +412,8 @@
         else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") setLive(false, "offline");
       });
   });
+
+  setupAlerts();
 
   // keep "time ago" labels fresh
   setInterval(function () {
