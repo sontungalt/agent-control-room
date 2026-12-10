@@ -53,13 +53,23 @@
     100% { border-color: var(--line); box-shadow: 0 0 0 0 transparent; }
   }
   .meta { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .who { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .agent {
     font: 12px var(--mono); color: var(--accent); background: var(--accent-soft);
     padding: 2px 7px; border-radius: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
+  .risk {
+    font: 10px var(--mono); text-transform: uppercase; letter-spacing: 0.1em;
+    padding: 2px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); flex-shrink: 0;
+  }
+  .risk.high { background: var(--text); border-color: var(--text); color: var(--bg); font-weight: 700; }
+  .risk.medium { border-color: #4a4d55; color: var(--text); }
   .time { font: 12px var(--mono); color: var(--muted); flex-shrink: 0; }
   .action { margin: 10px 0 0; font-size: 17px; font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere; }
-  .detail { margin: 6px 0 0; color: #b9b7b0; font-size: 14px; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .detail {
+    margin: 8px 0 0; padding: 8px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px;
+    color: #cfcdc6; font: 12.5px/1.5 var(--mono); overflow-wrap: anywhere; white-space: pre-wrap;
+  }
 
   .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
   button {
@@ -79,6 +89,7 @@
   }
   .row .who { font: 12px var(--mono); color: var(--muted); }
   .row .what { overflow-wrap: anywhere; }
+  .row .what small { display: block; font: 12px var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tag { font: 11px var(--mono); text-transform: uppercase; letter-spacing: 0.08em; }
   .tag.approved { color: var(--accent); }
   .tag.denied { color: var(--muted); text-decoration: line-through; }
@@ -165,12 +176,30 @@
     return n;
   }
 
+  // high: shell commands that delete, push, publish or pipe a download into a shell,
+  // and actions named delete/buy/publish. medium: file edits. low: everything else.
+  var HIGH_CMD = /\brm\b|\bgit\s+push\b|\bpublish\b|\bdeploy\b|\bcurl\b[^|]*\|\s*(sudo\s+)?(ba|z)?sh\b/i;
+  var HIGH_ACTION = /\b(delete|buy|publish)\b/i;
+  var EDIT_TOOLS = /^(Edit|Write|MultiEdit|NotebookEdit|apply_patch)$/i;
+
+  function riskOf(r) {
+    var action = r.action || "";
+    var detail = r.detail || "";
+    if (HIGH_ACTION.test(action) || HIGH_CMD.test(action) || HIGH_CMD.test(detail)) return "high";
+    if (EDIT_TOOLS.test(action)) return "medium";
+    return "low";
+  }
+
   function pendingCard(r) {
     var card = el("article", "card" + (flashIds[r.id] ? " flash" : ""));
     card.dataset.id = r.id;
 
     var meta = el("div", "meta");
-    meta.appendChild(el("span", "agent", r.agent));
+    var who = el("div", "who");
+    who.appendChild(el("span", "agent", r.agent));
+    var risk = riskOf(r);
+    who.appendChild(el("span", "risk " + risk, risk + " risk"));
+    meta.appendChild(who);
     var t = el("span", "time", ago(r.created_at));
     t.dataset.at = r.created_at || "";
     meta.appendChild(t);
@@ -193,7 +222,9 @@
   function historyRow(r) {
     var row = el("div", "row");
     row.appendChild(el("span", "who", r.agent));
-    row.appendChild(el("span", "what", r.action));
+    var what = el("span", "what", r.action);
+    if (r.detail) what.appendChild(el("small", "", r.detail));
+    row.appendChild(what);
     row.appendChild(el("span", "tag " + r.status, r.status));
     return row;
   }
