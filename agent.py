@@ -19,6 +19,7 @@ import ssl
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -94,6 +95,69 @@ def create_request(agent, action, detail=None):
     if not created:
         raise ApprovalError("insert returned no row")
     return created[0]["id"]
+
+
+SHELL_TOOLS = {"Bash", "PowerShell"}
+
+
+def split_detail(detail):
+    """Split a hook detail into (what, folder). Hooks append a last line "in <folder>/"."""
+    detail = (detail or "").strip()
+    lines = detail.splitlines()
+    if len(lines) >= 2 and lines[-1].startswith("in ") and lines[-1].endswith("/"):
+        return "\n".join(lines[:-1]).strip(), lines[-1].strip()
+    if len(lines) == 1 and lines[0].startswith("in ") and lines[0].endswith("/"):
+        return "", lines[0].strip()
+    return detail, ""
+
+
+def remembered_match(tool, new_detail, old_detail):
+    """Same folder, and the same command. For shells, an earlier command also covers
+    longer commands that start with it as whole words (e.g. "npm test" covers "npm test -- --watch")."""
+    new_what, new_folder = split_detail(new_detail)
+    old_what, old_folder = split_detail(old_detail)
+    if new_folder != old_folder or not old_what:
+        return False
+    if new_what == old_what:
+        return True
+    if tool in SHELL_TOOLS:
+        return new_what.startswith(old_what) and new_what[len(old_what)].isspace()
+    return False
+
+
+def find_remembered(agent_name, tool, detail):
+    """Return an earlier 'Always allow' row for this agent + tool + detail, or None.
+    Returns None if the remember column doesn't exist yet (migration 002 not run)."""
+    query = (
+        "/rest/v1/approvals?select=id,detail"
+        "&remember=eq.true&status=eq.approved"
+        f"&agent=eq.{urllib.parse.quote(agent_name)}&action=eq.{urllib.parse.quote(tool)}"
+        "&order=id.desc&limit=200"
+    )
+    try:
+        rows = call("GET", query) or []
+    except ApprovalError:
+        return None
+    for row in rows:
+        if remembered_match(tool, detail, row.get("detail")):
+            return row
+    return None
+
+
+def record_auto_approval(agent_name, tool, detail):
+    """Log an auto-approved request as an already-approved row so it shows in the history."""
+    row = {"agent": agent_name, "action": tool, "status": "approved", "auto_allowed": True,
+           "decided_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    if detail:
+        row["detail"] = detail
+    try:
+        call("POST", "/rest/v1/approvals", body=row)
+    except ApprovalError:
+        row.pop("auto_allowed")
+        try:
+            call("POST", "/rest/v1/approvals", body=row)
+        except ApprovalError:
+            pass  # history is nice to have; the allow itself already happened
 
 
 def get_status(row_id):

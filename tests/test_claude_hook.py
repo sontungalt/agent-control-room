@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "hooks"))
 import agent  # noqa: E402
 import _permission_hook as hook  # noqa: E402
 
-STATE = {"status": "pending", "posts": []}
+STATE = {"status": "pending", "posts": [], "remembered": None}  # remembered=None: column missing
 
 
 class Fake(BaseHTTPRequestHandler):
@@ -35,6 +35,12 @@ class Fake(BaseHTTPRequestHandler):
         self._send([{"id": 42, "status": "pending"}])
 
     def do_GET(self):
+        if "remember=eq.true" in self.path:
+            if STATE["remembered"] is None:
+                self._send({"code": "42703", "message": "column approvals.remember does not exist"}, 400)
+            else:
+                self._send(STATE["remembered"])
+            return
         self._send([{"status": STATE["status"]}])
 
 
@@ -58,6 +64,7 @@ class HookTests(unittest.TestCase):
     def setUp(self):
         STATE["status"] = "pending"
         STATE["posts"].clear()
+        STATE["remembered"] = []
 
     def run_hook(self, payload, agent_name="claude-code"):
         old_stdin, old_stdout = sys.stdin, sys.stdout
@@ -122,6 +129,38 @@ class HookTests(unittest.TestCase):
         _, out = self.run_hook(payload)
         self.assertEqual(out.strip(), "")
         self.assertEqual(STATE["posts"], [])
+
+    def test_always_allow_auto_approves_same_command(self):
+        STATE["remembered"] = [{"id": 7, "detail": "rm -rf build\nin lst-kit/"}]
+        code, out = self.run_hook(SAMPLE)
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)["hookSpecificOutput"]["decision"]["behavior"], "allow")
+        self.assertEqual(len(STATE["posts"]), 1)
+        logged = STATE["posts"][0]
+        self.assertEqual(logged["status"], "approved")
+        self.assertTrue(logged["auto_allowed"])
+
+    def test_always_allow_does_not_cover_other_commands(self):
+        os.environ["ACR_HOOK_TIMEOUT"] = "1"
+        STATE["remembered"] = [{"id": 7, "detail": "rm -rf build\nin lst-kit/"}]
+        payload = dict(SAMPLE, tool_input={"command": "rm -rf /"})
+        _, out = self.run_hook(payload)
+        self.assertEqual(out.strip(), "")  # timed out waiting for a human
+        self.assertEqual(STATE["posts"][0].get("status", "pending"), "pending")
+
+    def test_missing_remember_column_asks_as_usual(self):
+        os.environ["ACR_HOOK_TIMEOUT"] = "1"
+        STATE["remembered"] = None
+        _, out = self.run_hook(SAMPLE)
+        self.assertEqual(out.strip(), "")
+        self.assertEqual(len(STATE["posts"]), 1)
+
+    def test_prefix_matching_rules(self):
+        m = agent.remembered_match
+        self.assertTrue(m("Bash", "npm test -- --watch\nin a/", "npm test\nin a/"))
+        self.assertFalse(m("Bash", "npm testify\nin a/", "npm test\nin a/"))
+        self.assertFalse(m("Bash", "npm test\nin b/", "npm test\nin a/"))
+        self.assertFalse(m("Edit", "/a/b.py.bak\nin a/", "/a/b.py\nin a/"))
 
     def test_edit_detail_is_file_path(self):
         self.assertEqual(hook.summarize("Edit", {"file_path": "/a/b.py", "old_string": "x"}), "/a/b.py")

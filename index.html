@@ -71,7 +71,8 @@
     color: #cfcdc6; font: 12.5px/1.5 var(--mono); overflow-wrap: anywhere; white-space: pre-wrap;
   }
 
-  .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
+  .buttons { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin-top: 14px; }
+  .buttons .deny { grid-column: 1 / -1; order: 3; }
   button {
     font: 600 15px/1 -apple-system, system-ui, sans-serif; border-radius: 8px; padding: 13px 12px;
     border: 1px solid var(--line); cursor: pointer; -webkit-tap-highlight-color: transparent;
@@ -80,6 +81,7 @@
   button:active { transform: scale(0.98); }
   button:disabled { opacity: 0.5; cursor: default; }
   .approve { background: var(--accent); border-color: var(--accent); color: #14110a; }
+  .always { background: transparent; color: var(--accent); border-color: rgba(224, 161, 6, 0.55); }
   .deny { background: transparent; color: var(--text); }
   .deny:hover { border-color: #4a4d55; }
 
@@ -93,6 +95,7 @@
   .tag { font: 11px var(--mono); text-transform: uppercase; letter-spacing: 0.08em; }
   .tag.approved { color: var(--accent); }
   .tag.denied { color: var(--muted); text-decoration: line-through; }
+  .tag.remembered { color: var(--accent); }
 
   .empty { color: var(--muted); font-size: 14px; padding: 18px 2px; border: 1px dashed var(--line); border-radius: 10px; text-align: center; }
 
@@ -210,11 +213,15 @@
 
     var buttons = el("div", "buttons");
     var deny = el("button", "deny", "Deny");
-    var approve = el("button", "approve", "Approve");
-    deny.addEventListener("click", function () { decide(r.id, "denied", [deny, approve]); });
-    approve.addEventListener("click", function () { decide(r.id, "approved", [deny, approve]); });
+    var once = el("button", "approve", "Allow once");
+    var always = el("button", "always", "Always allow");
+    var all = [deny, once, always];
+    deny.addEventListener("click", function () { decide(r.id, "denied", false, all); });
+    once.addEventListener("click", function () { decide(r.id, "approved", false, all); });
+    always.addEventListener("click", function () { decide(r.id, "approved", true, all); });
     buttons.appendChild(deny);
-    buttons.appendChild(approve);
+    buttons.appendChild(once);
+    buttons.appendChild(always);
     card.appendChild(buttons);
     return card;
   }
@@ -225,7 +232,11 @@
     var what = el("span", "what", r.action);
     if (r.detail) what.appendChild(el("small", "", r.detail));
     row.appendChild(what);
-    row.appendChild(el("span", "tag " + r.status, r.status));
+    var label = r.status;
+    var cls = r.status;
+    if (r.status === "approved" && r.auto_allowed) label = "auto-allowed";
+    else if (r.status === "approved" && r.remember) { label = "always allowed"; cls = "remembered"; }
+    row.appendChild(el("span", "tag " + cls, label));
     return row;
   }
 
@@ -269,12 +280,22 @@
       });
   }
 
-  function decide(id, status, buttons) {
+  function decide(id, status, remember, buttons) {
     buttons.forEach(function (b) { b.disabled = true; });
+    var patch = { status: status, decided_at: new Date().toISOString() };
+    if (remember) patch.remember = true;
     db.from("approvals")
-      .update({ status: status, decided_at: new Date().toISOString() })
+      .update(patch)
       .eq("id", id)
       .eq("status", "pending")
+      .then(function (res) {
+        // migration 002 not run yet: the remember column is missing, so just approve.
+        if (res.error && remember && /remember/.test(res.error.message || "")) {
+          delete patch.remember;
+          return db.from("approvals").update(patch).eq("id", id).eq("status", "pending");
+        }
+        return res;
+      })
       .then(function (res) {
         if (res.error) {
           showError("could not save decision: " + res.error.message);
