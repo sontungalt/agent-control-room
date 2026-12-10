@@ -41,7 +41,6 @@ def load_config():
 def call(method, url, key, body=None, prefer=None):
     headers = {
         "apikey": key,
-        "Authorization": f"Bearer {key}",
         "Content-Type": "application/json",
     }
     if prefer:

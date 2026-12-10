@@ -1,3 +1,5 @@
-// Paste your Supabase project URL and anon (publishable) key here.
-// Never put the service_role key in this file.
-window.ACR_CONFIG = { SUPABASE_URL: "REPLACE_ME", SUPABASE_ANON_KEY: "REPLACE_ME" };
+// public, publishable values (safe to commit; access is controlled by RLS)
+window.ACR_CONFIG = {
+  SUPABASE_URL: "https://bonnjbosceneqvrhbrut.supabase.co",
+  SUPABASE_ANON_KEY: "sb_publishable_lj3XcFr23bjxxx5RmgqfOw_ct5ilb5E",
+};
