@@ -106,6 +106,36 @@ This memory lives in Supabase, so it works the same from your Mac and your PC.
 
 Claude Code also has a native option: a `PermissionRequest` hook can return `updatedPermissions` with an `addRules` entry, which adds an allow rule to Claude Code's own settings ([docs](https://code.claude.com/docs/en/hooks#permissionrequest-decision-control)). That only covers Claude Code on that machine, so this project keeps the Supabase-side memory instead.
 
+## bypass mode: log every tool call
+
+In bypass-permissions (Claude Code) or full-access (Codex) mode there is no permission prompt, so the `PermissionRequest` hook never fires. A log-only `PreToolUse` hook fills that gap: [`hooks/activity_log.py`](hooks/activity_log.py) records every tool call as an already-decided row, and the page shows it in the history with the label **bypassed**. It is never a pending card, and it always prints nothing and exits 0 (3 second network timeout), so it never blocks or changes the tool call.
+
+Claude Code, in `~/.claude/settings.json`, inside `hooks`:
+
+```json
+"PreToolUse": [
+  { "matcher": "*", "hooks": [
+    { "type": "command", "command": "python3 ~/Projects/agent-control-room/hooks/activity_log.py claude-code", "timeout": 10 }
+  ] }
+]
+```
+
+Codex, in `~/.codex/hooks.json`, inside `hooks` (then trust it with `/hooks`):
+
+```json
+"PreToolUse": [
+  { "matcher": "*", "hooks": [
+    { "type": "command", "command": "python3 ~/Projects/agent-control-room/hooks/activity_log.py codex", "timeout": 10 }
+  ] }
+]
+```
+
+If `PreToolUse` already has entries (rtk, notchi, ...), append the new entry to that list.
+
+**Run the migration first:** paste [`migrations/003_activity_log.sql`](migrations/003_activity_log.sql) into the Supabase SQL editor and run it. Until then the rows are still logged, but they show as plain "approved" in the history.
+
+Note: in normal (non-bypass) mode, a call that also asks for permission shows twice: once as "bypassed" in the history and once as the approval card.
+
 ## use from any script: agent.py
 
 Python 3, standard library only. It reads the keys from `SUPABASE_URL` / `SUPABASE_ANON_KEY` env vars, or from `config.js`.
