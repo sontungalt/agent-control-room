@@ -96,6 +96,7 @@
   .tag.approved { color: var(--accent); }
   .tag.denied { color: var(--muted); text-decoration: line-through; }
   .tag.remembered { color: var(--accent); }
+  .tag.logged { color: var(--muted); }
 
   .empty { color: var(--muted); font-size: 14px; padding: 18px 2px; border: 1px dashed var(--line); border-radius: 10px; text-align: center; }
 
@@ -236,6 +237,7 @@
     var cls = r.status;
     if (r.status === "approved" && r.auto_allowed) label = "auto-allowed";
     else if (r.status === "approved" && r.remember) { label = "always allowed"; cls = "remembered"; }
+    if (r.logged_only) { label = "bypassed"; cls = "logged"; }
     row.appendChild(el("span", "tag " + cls, label));
     return row;
   }
