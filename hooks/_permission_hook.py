@@ -75,6 +75,12 @@ def run(agent_name):
         timeout = HOOK_TIMEOUT_SECONDS
 
     try:
+        remembered = agent.find_remembered(agent_name, tool_name, detail)
+        if remembered:
+            agent.record_auto_approval(agent_name, tool_name, detail)
+            print(f"agent control room: auto-allowed by earlier 'Always allow' #{remembered['id']}", file=sys.stderr)
+            print(decision_json(event, "allow"))
+            return 0
         row_id = agent.create_request(agent_name, tool_name, detail)
         print(f"agent control room: request #{row_id} waiting for a tap", file=sys.stderr)
         result = agent.wait_for_decision(row_id, timeout=timeout)

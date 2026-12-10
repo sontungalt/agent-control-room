@@ -92,6 +92,20 @@ To opt in, add this to `~/.codex/hooks.json`:
 
 Codex asks you to review and trust a new hook before it runs (`/hooks` in the Codex CLI). Codex only runs this hook for actions that would show an approval prompt, such as a command leaving the sandbox or needing network access. If your Codex approval policy is `never`, there are no prompts and the hook never fires.
 
+## always allow
+
+Each request has three buttons:
+
+- **Allow once**: approves this request only.
+- **Always allow**: approves it and remembers it (`remember = true`). The next time the same agent asks for the same tool with the same detail, the hook approves it straight away without a new card, and logs an already-approved row marked `auto-allowed` in the history. For `Bash`, an earlier command also covers longer commands that start with it as whole words (`npm test` covers `npm test -- --watch`, but not `npm testify`). The folder must match too.
+- **Deny**: as before.
+
+This memory lives in Supabase, so it works the same from your Mac and your PC.
+
+**Run the migration first:** open the Supabase SQL editor, paste [`migrations/002_always_allow.sql`](migrations/002_always_allow.sql) and run it. Until then the page and hooks still work: "Always allow" falls back to a plain approve, and nothing is remembered.
+
+Claude Code also has a native option: a `PermissionRequest` hook can return `updatedPermissions` with an `addRules` entry, which adds an allow rule to Claude Code's own settings ([docs](https://code.claude.com/docs/en/hooks#permissionrequest-decision-control)). That only covers Claude Code on that machine, so this project keeps the Supabase-side memory instead.
+
 ## use from any script: agent.py
 
 Python 3, standard library only. It reads the keys from `SUPABASE_URL` / `SUPABASE_ANON_KEY` env vars, or from `config.js`.
