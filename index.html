@@ -128,6 +128,11 @@
     <div class="live" id="live"><i class="dot"></i><span id="live-text">offline</span></div>
   </header>
 
+  <div class="alerts" id="alerts" hidden>
+    <button id="enable-alerts" type="button">enable phone alerts</button>
+    <span class="hint" id="alerts-hint"></span>
+  </div>
+
   <section class="setup" id="setup" hidden>
     <h3>add your supabase keys to config.js</h3>
     <p>Open <code>config.js</code> next to this page and paste your project URL and anon (publishable) key, then reload.</p>
@@ -145,10 +150,6 @@
     <div id="history"></div>
   </div>
 
-  <div class="alerts" id="alerts" hidden>
-    <button id="enable-alerts" type="button">enable phone alerts</button>
-    <span class="hint" id="alerts-hint"></span>
-  </div>
 
   <p class="error" id="error" hidden></p>
 </main>
