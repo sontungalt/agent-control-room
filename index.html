@@ -116,8 +116,15 @@
   .error { margin-top: 14px; color: #e0a106; font: 13px var(--mono); }
   [hidden] { display: none !important; }
   .alerts { margin-top: 18px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .alerts button { font: 12px var(--mono); color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 11px; cursor: pointer; }
-  .alerts button:disabled { color: var(--muted); cursor: default; }
+  .switch { position: relative; display: inline-flex; align-items: center; gap: 10px; font: 12px var(--mono); color: var(--text); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .switch input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }
+  .track { position: relative; width: 44px; height: 26px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); transition: background 0.15s ease, border-color 0.15s ease; }
+  .thumb { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--muted); transition: transform 0.15s ease, background 0.15s ease; }
+  .switch input:checked + .track { background: var(--accent-soft); border-color: var(--accent); }
+  .switch input:checked + .track .thumb { transform: translateX(18px); background: var(--accent); }
+  .switch input:focus-visible + .track { box-shadow: 0 0 0 3px var(--accent-soft); }
+  .switch:has(input:disabled) { color: var(--muted); cursor: default; }
+  .switch input:disabled + .track { opacity: 0.5; }
   .alerts .hint { font-size: 13px; color: var(--muted); }
 </style>
 </head>
@@ -129,7 +136,11 @@
   </header>
 
   <div class="alerts" id="alerts" hidden>
-    <button id="enable-alerts" type="button">enable phone alerts</button>
+    <label class="switch">
+      <input type="checkbox" role="switch" id="alerts-toggle">
+      <span class="track" aria-hidden="true"><span class="thumb"></span></span>
+      <span>phone alerts</span>
+    </label>
     <span class="hint" id="alerts-hint"></span>
   </div>
 
@@ -338,7 +349,7 @@
 
   function setupAlerts() {
     var box = document.getElementById("alerts");
-    var btn = document.getElementById("enable-alerts");
+    var toggle = document.getElementById("alerts-toggle");
     var hint = document.getElementById("alerts-hint");
     var vapid = (cfg.VAPID_PUBLIC_KEY || "").trim();
     if (!vapid) return;
@@ -347,55 +358,73 @@
     if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
       var ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
       var standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
-      btn.disabled = true;
+      toggle.disabled = true;
       hint.textContent = ios && !standalone
         ? "on iPhone: Share → Add to Home Screen first, then open it from there"
         : "this browser does not support web push";
       return;
     }
 
-    function setState(label, text, disabled) {
-      btn.textContent = label;
-      btn.disabled = !!disabled;
+    function setState(on, text) {
+      toggle.checked = on;
       hint.textContent = text || "";
     }
 
+    // real state: on only if permission is granted and this browser has a push subscription
     navigator.serviceWorker.register("sw.js").then(function (reg) {
       return reg.pushManager.getSubscription();
     }).then(function (sub) {
-      if (sub) setState("phone alerts on", "", true);
+      setState(Notification.permission === "granted" && !!sub);
     }).catch(function () {});
 
-    btn.addEventListener("click", function () {
-      btn.disabled = true;
+    function turnOn() {
       // permission must be requested from a user tap (required on iOS)
-      Notification.requestPermission().then(function (perm) {
-        if (perm !== "granted") {
-          setState("enable phone alerts", "notifications are blocked for this site", false);
-          return;
-        }
-        return navigator.serviceWorker.ready.then(function (reg) {
-          return reg.pushManager.getSubscription().then(function (sub) {
-            return sub || reg.pushManager.subscribe({
-              userVisibleOnly: true,
-              applicationServerKey: urlBase64ToUint8Array(vapid),
-            });
+      return Notification.requestPermission().then(function (perm) {
+        if (perm !== "granted") throw new Error("notifications are blocked for this site");
+        return navigator.serviceWorker.ready;
+      }).then(function (reg) {
+        return reg.pushManager.getSubscription().then(function (sub) {
+          return sub || reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(vapid),
           });
-        }).then(function (sub) {
-          var j = sub.toJSON();
-          return db.from("push_subscriptions").upsert(
-            { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth },
-            { onConflict: "endpoint" }
-          );
-        }).then(function (res) {
-          if (res.error) {
-            setState("enable phone alerts", "could not save subscription: " + res.error.message + " (migration 004 run?)", false);
-            return;
-          }
-          setState("phone alerts on", "", true);
         });
-      }).catch(function (err) {
-        setState("enable phone alerts", "could not enable alerts: " + (err && err.message || err), false);
+      }).then(function (sub) {
+        var j = sub.toJSON();
+        return db.from("push_subscriptions").upsert(
+          { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth },
+          { onConflict: "endpoint" }
+        );
+      }).then(function (res) {
+        if (res.error) throw new Error("could not save subscription: " + res.error.message + " (migration 004 run?)");
+        setState(true);
+      });
+    }
+
+    function turnOff() {
+      return navigator.serviceWorker.ready.then(function (reg) {
+        return reg.pushManager.getSubscription();
+      }).then(function (sub) {
+        if (!sub) return;
+        var endpoint = sub.endpoint;
+        return sub.unsubscribe().then(function (ok) {
+          if (!ok) throw new Error("the browser kept the subscription");
+          // best effort: the notify function prunes dead endpoints anyway
+          return db.from("push_subscriptions").delete().eq("endpoint", endpoint).then(function () {}, function () {});
+        });
+      }).then(function () {
+        setState(false);
+      });
+    }
+
+    toggle.addEventListener("change", function () {
+      var on = toggle.checked;
+      toggle.disabled = true;
+      hint.textContent = "";
+      (on ? turnOn() : turnOff()).catch(function (err) {
+        setState(!on, (on ? "could not enable alerts: " : "could not turn off alerts: ") + (err && err.message || err));
+      }).then(function () {
+        toggle.disabled = false;
       });
     });
   }
