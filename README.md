@@ -131,9 +131,11 @@ On iPhone, Web Push only works from the Home Screen app (iOS 16.4+):
 
 1. Open the live page in Safari → **Share → Add to Home Screen**.
 2. Open agent control room from its Home Screen icon.
-3. Tap **enable phone alerts** and allow notifications.
+3. Turn on the **phone alerts** switch and allow notifications.
 
-On Android, open the page in Chrome and tap **enable phone alerts**. The notification shows "<agent> wants <action>" with the detail. Tapping it opens the page. Android and desktop also get **Allow once** and **Deny** buttons on the notification; iOS ignores those.
+On Android, open the page in Chrome and turn on the **phone alerts** switch. The notification shows "<agent> wants <action>" with the detail. Tapping it opens the page. Android and desktop also get **Allow once** and **Deny** buttons on the notification; iOS ignores those.
+
+The **phone alerts** switch at the top turns alerts on or off for this phone; it shows the real state when the page loads, and turning it off unsubscribes the phone.
 
 ## modes
 
