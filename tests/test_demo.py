@@ -1,61 +1,85 @@
-import io
 import json
 import os
-import runpy
+import shutil
+import subprocess
+import sys
 import tempfile
+import threading
+import time
 import unittest
-from contextlib import redirect_stdout
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
-import agent
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class DemoTests(unittest.TestCase):
     def test_staggered_requests_can_be_decided_out_of_order(self):
-        elapsed = 0
         posts = []
+        scripter_sent = threading.Event()
+        artist_decided = threading.Event()
+        planner_reads = []
 
-        def sleep(seconds):
-            nonlocal elapsed
-            elapsed += seconds
-            self.assertLess(elapsed, 30, "demo kept waiting after all decisions")
+        class Board(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
 
-        def respond(request, **kwargs):
-            url = urlsplit(request.full_url)
-            self.assertEqual((url.netloc, url.path), ("board.invalid", "/rest/v1/approvals"))
-            self.assertEqual(request.get_header("Apikey"), "board-key")
-            self.assertNotIn("Authorization", request.headers)
-            if request.get_method() == "POST":
-                posts.append((json.loads(request.data)["agent"], elapsed))
-                rows = [{"id": (41, 8, 73)[len(posts) - 1]}]
-            else:
-                row_id = parse_qs(url.query)["id"][0]
-                status = {"eq.41": "pending" if elapsed < 10 else "approved",
-                          "eq.8": "denied", "eq.73": "approved"}[row_id]
-                rows = [{"status": status}]
-            return io.BytesIO(json.dumps(rows).encode())
+            def reply(self, row):
+                if self.headers.get("apikey") != "board-key" or self.headers.get("Authorization"):
+                    self.send_error(403)
+                    return
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps([row]).encode())
 
-        script = Path(__file__).resolve().parents[1] / "demo.py"
-        output = io.StringIO()
-        with tempfile.TemporaryDirectory() as folder:
+            def do_POST(self):
+                row = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                name = row["agent"]
+                posts.append((name, time.monotonic()))
+                if name == "scripter":
+                    scripter_sent.set()
+                self.reply({"id": {"planner": 41, "scripter": 8, "artist": 73}[name]})
+
+            def do_GET(self):
+                row_id = parse_qs(urlsplit(self.path).query)["id"][0]
+                if row_id == "eq.41":
+                    planner_reads.append(scripter_sent.wait(5))
+                    status = "approved" if artist_decided.is_set() else "pending"
+                elif row_id == "eq.8":
+                    status = "denied"
+                elif row_id == "eq.73":
+                    status = "approved"
+                    artist_decided.set()
+                else:
+                    self.send_error(404)
+                    return
+                self.reply({"status": status})
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Board) as server, tempfile.TemporaryDirectory() as folder:
+            for filename in ("demo.py", "agent.py"):
+                shutil.copy(ROOT / filename, folder)
             Path(folder, "config.js").write_text(
-                'window.ACR_CONFIG = {SUPABASE_URL: "https://board.invalid", '
+                f'window.ACR_CONFIG = {{SUPABASE_URL: "http://127.0.0.1:{server.server_port}", '
                 'SUPABASE_ANON_KEY: "board-key"};', encoding="utf-8")
-            shell = {"SUPABASE_URL": "https://other.invalid", "SUPABASE_ANON_KEY": "other-key"}
-            with (patch.object(agent, "__file__", str(Path(folder, "agent.py"))),
-                  patch.dict(os.environ, shell), patch("urllib.request.urlopen", respond),
-                  patch("time.sleep", sleep), redirect_stdout(output)):
-                with self.assertRaises(SystemExit) as result:
-                    runpy.run_path(str(script), run_name="__main__")
-        self.assertEqual(result.exception.code, 0)
+            env = dict(os.environ, SUPABASE_URL="http://127.0.0.1:1", SUPABASE_ANON_KEY="shell-key")
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                result = subprocess.run([sys.executable, str(Path(folder, "demo.py"))],
+                                        env=env, capture_output=True, text=True, timeout=25)
+            finally:
+                server.shutdown()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual([name for name, _ in posts], ["planner", "scripter", "artist"])
-        self.assertTrue(all(2 <= later - earlier <= 5
-                            for (_, earlier), (_, later) in zip(posts, posts[1:])))
-        decisions = [line for line in output.getvalue().splitlines() if "[" in line]
-        self.assertEqual(decisions, [
+        self.assertTrue(planner_reads[0], "the planner's read blocked the scripter's request")
+        for (_, earlier), (_, later) in zip(posts, posts[1:]):
+            self.assertGreaterEqual(later - earlier, 2)
+        decisions = [line for line in result.stdout.splitlines() if " [approved] " in line or " [denied] " in line]
+        self.assertCountEqual(decisions, [
             "scripter [denied] Shelving the patch.",
             "artist [approved] Publishing the cover art.",
             "planner [approved] Sharing the milestone plan with the team.",
         ])
+        self.assertLess(decisions.index("scripter [denied] Shelving the patch."),
+                        decisions.index("planner [approved] Sharing the milestone plan with the team."))

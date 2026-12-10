@@ -2,9 +2,10 @@
 """Run python3 demo.py and decide each simulated action in the control room."""
 
 import os
+import signal
 import sys
 import time
-from collections import deque
+from multiprocessing import Process
 
 import agent
 
@@ -19,37 +20,34 @@ AGENTS = (
 )
 
 
+def simulate(name, action, approved, denied):
+    signal.signal(signal.SIGINT, signal.SIG_IGN)  # The parent handles Ctrl-C for all agents.
+    try:
+        row_id = agent.create_request(name, action, "Simulated action from demo.py")
+    except agent.ApprovalError as err:
+        sys.exit(f"{name} could not send its request: {err}")
+    print(f"{name} requested #{row_id}: {action}", flush=True)
+
+    def report_poll_error(err):
+        print(f"{name} could not read #{row_id}, retrying: {err}", file=sys.stderr)
+
+    decision = agent.wait_for_decision(row_id, timeout=float("inf"), on_poll_error=report_poll_error)
+    message = approved if decision == "approved" else denied
+    print(f"{name} [{decision}] {message}", flush=True)
+
+
 def main():
-    to_send = deque(AGENTS)
-    pending = {}
-    exit_code = 0
     print("Approve or deny the demo requests in the control room.", flush=True)
-    while to_send or pending:
-        if to_send:
-            name, action, approved, denied = to_send.popleft()
-            try:
-                row_id = agent.create_request(name, action, "Simulated action from demo.py")
-            except agent.ApprovalError as err:
-                print(f"{name} could not send its request: {err}", file=sys.stderr)
-                exit_code = 1
-            else:
-                pending[row_id] = (name, approved, denied)
-                print(f"{name} requested #{row_id}: {action}", flush=True)
-
-        for row_id, (name, approved, denied) in pending.copy().items():
-            try:
-                decision = agent.get_status(row_id)
-            except agent.ApprovalError as err:
-                print(f"{name} could not read #{row_id}, retrying: {err}", file=sys.stderr)
-                continue
-            if decision in ("approved", "denied"):
-                message = approved if decision == "approved" else denied
-                print(f"{name} [{decision}] {message}", flush=True)
-                del pending[row_id]
-
-        if to_send or pending:
+    workers = []
+    for scenario in AGENTS:
+        if workers:
             time.sleep(3)
-    return exit_code
+        worker = Process(target=simulate, args=scenario, daemon=True)
+        worker.start()
+        workers.append(worker)
+    for worker in workers:
+        worker.join()
+    return int(any(worker.exitcode != 0 for worker in workers))
 
 
 if __name__ == "__main__":
