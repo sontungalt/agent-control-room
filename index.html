@@ -89,8 +89,12 @@
     display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: baseline;
     padding: 9px 2px; border-bottom: 1px solid var(--line); font-size: 14px;
   }
-  .row .who { font: 12px var(--mono); color: var(--muted); }
-  .row .what { overflow-wrap: anywhere; }
+  .row .who { display: block; font: 12px var(--mono); color: var(--muted); white-space: nowrap; min-width: max-content; }
+  .row .what { overflow-wrap: anywhere; min-width: 0; }
+  @media (max-width: 520px) {
+    .row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 2px; }
+    .row .who { grid-column: 1 / -1; }
+  }
   .row .what small { display: block; font: 12px var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tag { font: 11px var(--mono); text-transform: uppercase; letter-spacing: 0.08em; }
   .tag.approved { color: var(--accent); }
